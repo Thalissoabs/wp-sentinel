@@ -1,0 +1,16 @@
+# Sistema
+Thumbs.db
+desktop.ini
+
+# Editores
+.vscode/
+.idea/
+*.swp
+
+# Pacotes de distribuição (gerados no release)
+dist/
+*.zip
+
+# Ambiente local
+.env
+*.local.php
