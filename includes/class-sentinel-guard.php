@@ -38,6 +38,102 @@ class Sentinel_Guard {
 	private static $apcu = null;
 
 	/* --------------------------------------------------------------------
+	 * Níveis de proteção (presets)
+	 * ------------------------------------------------------------------ */
+
+	/**
+	 * Fonte única dos níveis: o painel usa estes mesmos números no PHP e no JS.
+	 *
+	 * @return array<string,array<string,mixed>>
+	 */
+	public static function presets() {
+		return array(
+			'leve'        => array(
+				'label'     => 'Leve',
+				'desc'      => 'Muitas pessoas usam o mesmo endereço de internet (escritório, universidade, Wi-Fi público).',
+				'general'   => 300,
+				'search'    => 40,
+				'login'     => 10,
+				'user'      => 8,
+				'ajax'      => 120,
+				'rest'      => 120,
+				'ban_after' => 5,
+			),
+			'equilibrado' => array(
+				'label'     => 'Equilibrado',
+				'desc'      => 'Serve para a maioria dos sites: protege sem incomodar quem navega.',
+				'general'   => 120,
+				'search'    => 20,
+				'login'     => 6,
+				'user'      => 5,
+				'ajax'      => 60,
+				'rest'      => 60,
+				'ban_after' => 3,
+			),
+			'firme'       => array(
+				'label'     => 'Firme',
+				'desc'      => 'Site pequeno, com poucos editores, que recebe muito ataque.',
+				'general'   => 60,
+				'search'    => 10,
+				'login'     => 4,
+				'user'      => 3,
+				'ajax'      => 30,
+				'rest'      => 30,
+				'ban_after' => 2,
+			),
+		);
+	}
+
+	/** Mapa chave-do-preset → campo da option. */
+	public static function preset_map() {
+		return array(
+			'general'   => 'guard_general_per_min',
+			'search'    => 'guard_search_per_min',
+			'login'     => 'guard_login_per_min',
+			'user'      => 'guard_login_user_per_10min',
+			'ajax'      => 'guard_ajax_per_min',
+			'rest'      => 'guard_rest_per_min',
+			'ban_after' => 'guard_ban_after',
+		);
+	}
+
+	/**
+	 * Qual preset corresponde aos valores atuais?
+	 *
+	 * @param array $settings Configuração efetiva.
+	 * @return string Nome do preset ou 'custom'.
+	 */
+	public static function detect_preset( array $settings ) {
+		$map = self::preset_map();
+		foreach ( self::presets() as $name => $preset ) {
+			$match = true;
+			foreach ( $map as $key => $field ) {
+				if ( (int) ( isset( $settings[ $field ] ) ? $settings[ $field ] : 0 ) !== (int) $preset[ $key ] ) {
+					$match = false;
+					break;
+				}
+			}
+			if ( $match ) {
+				return $name;
+			}
+		}
+		return 'custom';
+	}
+
+	/** Valores de configuração de um preset (para salvar de uma vez). */
+	public static function preset_values( $name ) {
+		$presets = self::presets();
+		if ( ! isset( $presets[ $name ] ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( self::preset_map() as $key => $field ) {
+			$out[ $field ] = (int) $presets[ $name ][ $key ];
+		}
+		return $out;
+	}
+
+	/* --------------------------------------------------------------------
 	 * Entrada
 	 * ------------------------------------------------------------------ */
 

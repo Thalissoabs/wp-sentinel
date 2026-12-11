@@ -2,7 +2,7 @@
 
 ![PHP](https://img.shields.io/badge/PHP-7.4%2B-777BB4)
 ![WordPress](https://img.shields.io/badge/WordPress-6.0%2B-21759B)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.2.0-informational)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.3.0-informational)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-PolyForm%20NC%201.0.0-blue)
 
 Plugin de WordPress que **mede o próprio site por fora do WordPress** — HTTP, MySQL,
@@ -73,6 +73,14 @@ do plugin (antes da query principal) e decide em microssegundos:
 | XML-RPC | desligado (403) | multicall testa vários logins por requisição |
 | `admin-ajax` | 60/min | heartbeat e polling |
 | REST | 60/min | API e enumeração |
+
+**Níveis** (o painel preenche tudo com um clique; editar qualquer número vira “Personalizado”):
+
+| Nível | Páginas/min | Buscas/min | Login/min | Login/conta | ajax | REST |
+|---|---|---|---|---|---|---|
+| Leve — redes compartilhadas | 300 | 40 | 10 | 8 | 120 | 120 |
+| **Equilibrado** — recomendado | 120 | 20 | 6 | 5 | 60 | 60 |
+| Firme — site pequeno | 60 | 10 | 4 | 3 | 30 | 30 |
 
 Regras de segurança embutidas:
 

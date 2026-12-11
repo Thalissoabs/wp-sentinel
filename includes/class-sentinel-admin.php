@@ -124,33 +124,59 @@ class Sentinel_Admin {
 		}
 		check_admin_referer( 'sentinel_guard' );
 
-		$in = isset( $_POST['sentinel'] ) ? (array) wp_unslash( $_POST['sentinel'] ) : array();
+		$in      = isset( $_POST['sentinel'] ) ? (array) wp_unslash( $_POST['sentinel'] ) : array();
+		$current = Sentinel_Plugin::settings();
 
 		$clamp = static function ( $key, $default, $min, $max ) use ( $in ) {
 			$value = isset( $in[ $key ] ) ? (int) $in[ $key ] : (int) $default;
 			return max( (int) $min, min( (int) $max, $value ) );
 		};
 
-		Sentinel_Plugin::update_settings(
+		// TTL em segundos na option, minutos no formulário (linguagem de gente).
+		$ttl_seconds = $clamp( 'guard_ban_ttl_min', 15, 1, 360 ) * 60;
+
+		$numbers = array(
+			'guard_general_per_min'      => $clamp( 'guard_general_per_min', 120, 10, 3000 ),
+			'guard_search_per_min'       => $clamp( 'guard_search_per_min', 20, 2, 600 ),
+			'guard_login_per_min'        => $clamp( 'guard_login_per_min', 6, 2, 120 ),
+			'guard_login_user_per_10min' => $clamp( 'guard_login_user_per_10min', 5, 1, 100 ),
+			'guard_xmlrpc_per_min'       => $clamp( 'guard_xmlrpc_per_min', 3, 1, 120 ),
+			'guard_ajax_per_min'         => $clamp( 'guard_ajax_per_min', 60, 5, 3000 ),
+			'guard_rest_per_min'         => $clamp( 'guard_rest_per_min', 60, 5, 3000 ),
+			'guard_ban_after'            => $clamp( 'guard_ban_after', 3, 1, 20 ),
+		);
+
+		// Sem JavaScript, o rádio de nível chega sem atualizar os campos: nesse
+		// caso (números intactos) aplicamos o preset escolhido no servidor.
+		$posted_preset = isset( $in['guard_preset'] ) ? sanitize_key( $in['guard_preset'] ) : '';
+		$presets       = Sentinel_Guard::presets();
+		$numbers_now   = array();
+		foreach ( array_keys( $numbers ) as $field ) {
+			$numbers_now[ $field ] = (int) ( isset( $current[ $field ] ) ? $current[ $field ] : 0 );
+		}
+
+		if ( isset( $presets[ $posted_preset ] ) && $numbers === $numbers_now ) {
+			$numbers = array_merge( $numbers, Sentinel_Guard::preset_values( $posted_preset ) );
+		}
+
+		$values = array_merge(
+			$numbers,
 			array(
-				'guard_enabled'              => empty( $in['guard_enabled'] ) ? 0 : 1,
-				'guard_general_per_min'      => $clamp( 'guard_general_per_min', 120, 10, 3000 ),
-				'guard_search_per_min'       => $clamp( 'guard_search_per_min', 20, 2, 600 ),
-				'guard_login_per_min'        => $clamp( 'guard_login_per_min', 6, 2, 120 ),
-				'guard_login_user_per_10min' => $clamp( 'guard_login_user_per_10min', 5, 1, 100 ),
-				'guard_xmlrpc_per_min'       => $clamp( 'guard_xmlrpc_per_min', 3, 1, 120 ),
-				'guard_ajax_per_min'         => $clamp( 'guard_ajax_per_min', 60, 5, 3000 ),
-				'guard_rest_per_min'         => $clamp( 'guard_rest_per_min', 60, 5, 3000 ),
-				'guard_ban_after'            => $clamp( 'guard_ban_after', 3, 1, 20 ),
-				'guard_ban_ttl'              => $clamp( 'guard_ban_ttl', 900, 60, 21600 ),
-				'guard_trust_proxy'          => empty( $in['guard_trust_proxy'] ) ? 0 : 1,
-				'guard_ips_allow'            => sanitize_textarea_field( isset( $in['guard_ips_allow'] ) ? $in['guard_ips_allow'] : '' ),
-				'hygiene_heartbeat'          => empty( $in['hygiene_heartbeat'] ) ? 0 : 1,
-				'hygiene_block_xmlrpc'       => empty( $in['hygiene_block_xmlrpc'] ) ? 0 : 1,
-				'hygiene_block_enumeration'  => empty( $in['hygiene_block_enumeration'] ) ? 0 : 1,
-				'hygiene_block_scans'        => empty( $in['hygiene_block_scans'] ) ? 0 : 1,
+				'guard_enabled'             => empty( $in['guard_enabled'] ) ? 0 : 1,
+				'guard_ban_ttl'             => $ttl_seconds,
+				'guard_trust_proxy'         => empty( $in['guard_trust_proxy'] ) ? 0 : 1,
+				'guard_ips_allow'           => sanitize_textarea_field( isset( $in['guard_ips_allow'] ) ? $in['guard_ips_allow'] : '' ),
+				'hygiene_heartbeat'         => empty( $in['hygiene_heartbeat'] ) ? 0 : 1,
+				'hygiene_block_xmlrpc'      => empty( $in['hygiene_block_xmlrpc'] ) ? 0 : 1,
+				'hygiene_block_enumeration' => empty( $in['hygiene_block_enumeration'] ) ? 0 : 1,
+				'hygiene_block_scans'       => empty( $in['hygiene_block_scans'] ) ? 0 : 1,
 			)
 		);
+
+		// Personalizado é consequência, não escolha: deriva dos números finais.
+		$values['guard_preset'] = Sentinel_Guard::detect_preset( array_merge( $current, $values ) );
+
+		Sentinel_Plugin::update_settings( $values );
 
 		wp_safe_redirect( add_query_arg( array( 'page' => self::PAGE, 'sentinel_msg' => 'guard' ), admin_url( 'admin.php' ) ) );
 		exit;
@@ -400,16 +426,26 @@ class Sentinel_Admin {
 				</div>
 			<?php endif; ?>
 
-			<div class="sentinel__card">
+			<div class="sentinel__card" id="sentinel-guard">
 				<h2>Guardião — contenção e higiene</h2>
-				<p class="sentinel__sub">Limita requisições caras (busca, login, XML-RPC, REST, admin-ajax) <strong>antes</strong> de elas consumirem PHP e MySQL. Não guarda IP: contador usa hash com sal diário, apagado em 6 h. Toda punição expira sozinha.</p>
+				<p class="sentinel__sub">O guardião impede que robôs e ataques automáticos derrubem o site. Ele conta quantas vezes cada visitante pede as páginas mais caras e responde “espere um pouco” quando passa do limite. <strong>Visitantes normais não são afetados</strong> e quem está logado tem 5× mais folga.</p>
 
 				<?php
-				$off_until = Sentinel_Guard::off_until();
-				$gstats    = Sentinel_Guard::stats();
-				$g_active  = ! empty( $settings['guard_enabled'] ) && $off_until <= time();
+				$off_until  = Sentinel_Guard::off_until();
+				$gstats     = Sentinel_Guard::stats();
+				$presets    = Sentinel_Guard::presets();
+				$preset_now = Sentinel_Guard::detect_preset( $settings );
+
+				$g_total = 0;
+				$g_top   = array();
+				foreach ( $gstats as $gclass => $counts ) {
+					$g_total += (int) $counts['n'];
+				}
+				foreach ( array_slice( $gstats, 0, 2, true ) as $gclass => $counts ) {
+					$g_top[] = number_format_i18n( (int) $counts['n'] ) . ' ' . self::guard_label( $gclass );
+				}
 				?>
-				<p>
+				<div class="sentinel__guardbar">
 					<?php if ( $off_until > time() ) : ?>
 						<span class="sentinel__pill sentinel__pill--warn">desligado até <?php echo esc_html( get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $off_until ), 'H:i' ) ); ?></span>
 					<?php elseif ( empty( $settings['guard_enabled'] ) ) : ?>
@@ -417,99 +453,203 @@ class Sentinel_Admin {
 					<?php else : ?>
 						<span class="sentinel__pill sentinel__pill--ok">ativo</span>
 					<?php endif; ?>
-
+					<span class="sentinel__hint">
+						<?php
+						if ( $g_total > 0 ) {
+							/* translators: %s: quantidade de requisições */
+							echo esc_html( sprintf( __( '%s requisições barradas nas últimas 24 h', 'sentinel' ), number_format_i18n( $g_total ) ) );
+							if ( $g_top ) {
+								echo ' — ' . esc_html( implode( ', ', $g_top ) );
+							}
+						} else {
+							esc_html_e( 'Nenhuma requisição barrada nas últimas 24 h.', 'sentinel' );
+						}
+						?>
+					</span>
 					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="sentinel__tokenform">
 						<?php wp_nonce_field( 'sentinel_guard_off' ); ?>
 						<input type="hidden" name="action" value="sentinel_guard_off">
-						<?php if ( $g_active ) : ?>
-							<input type="hidden" name="sentinel_do" value="off">
-							<button class="button button-small"><?php esc_html_e( 'Desligar por 1 hora', 'sentinel' ); ?></button>
-						<?php else : ?>
+						<?php if ( $off_until > time() || empty( $settings['guard_enabled'] ) ) : ?>
 							<input type="hidden" name="sentinel_do" value="on">
 							<button class="button button-small"><?php esc_html_e( 'Religar agora', 'sentinel' ); ?></button>
+						<?php else : ?>
+							<input type="hidden" name="sentinel_do" value="off">
+							<button class="button button-small"><?php esc_html_e( 'Desligar por 1 hora', 'sentinel' ); ?></button>
 						<?php endif; ?>
 					</form>
-				</p>
+				</div>
 
-				<?php if ( ! empty( $gstats ) ) : ?>
-					<div class="sentinel__tablewrap">
-						<table class="sentinel__table">
-							<thead><tr><th>Classe barrada (24 h)</th><th>Requisições</th><th>Bans</th></tr></thead>
-							<tbody>
-							<?php foreach ( array_slice( $gstats, 0, 8, true ) as $gclass => $counts ) : ?>
-								<tr>
-									<td><?php echo esc_html( self::guard_label( $gclass ) ); ?></td>
-									<td><?php echo esc_html( number_format_i18n( (int) $counts['n'] ) ); ?></td>
-									<td><?php echo esc_html( number_format_i18n( (int) $counts['ban'] ) ); ?></td>
-								</tr>
-							<?php endforeach; ?>
-							</tbody>
-						</table>
-					</div>
-				<?php else : ?>
-					<p class="sentinel__sub">Nenhuma requisição barrada nas últimas 24 h.</p>
-				<?php endif; ?>
-
-				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="sentinel__guardform" data-presets="<?php echo esc_attr( (string) wp_json_encode( Sentinel_Guard::presets() ) ); ?>">
 					<?php wp_nonce_field( 'sentinel_guard' ); ?>
 					<input type="hidden" name="action" value="sentinel_guard">
-					<table class="form-table" role="presentation">
-						<tr>
-							<th scope="row"><?php esc_html_e( 'Guardião', 'sentinel' ); ?></th>
-							<td><label><input type="checkbox" name="sentinel[guard_enabled]" value="1" <?php checked( ! empty( $settings['guard_enabled'] ) ); ?>> <?php esc_html_e( 'Ativo (recomendado)', 'sentinel' ); ?></label></td>
-						</tr>
-						<tr>
-							<th scope="row"><?php esc_html_e( 'Limites por minuto (IP)', 'sentinel' ); ?></th>
-							<td>
-								<label>geral <input type="number" min="10" max="3000" class="small-text" name="sentinel[guard_general_per_min]" value="<?php echo esc_attr( $settings['guard_general_per_min'] ); ?>"></label>
-								<label>busca <input type="number" min="2" max="600" class="small-text" name="sentinel[guard_search_per_min]" value="<?php echo esc_attr( $settings['guard_search_per_min'] ); ?>"></label>
-								<label>login <input type="number" min="2" max="120" class="small-text" name="sentinel[guard_login_per_min]" value="<?php echo esc_attr( $settings['guard_login_per_min'] ); ?>"></label>
-								<label>XML-RPC <input type="number" min="1" max="120" class="small-text" name="sentinel[guard_xmlrpc_per_min]" value="<?php echo esc_attr( $settings['guard_xmlrpc_per_min'] ); ?>"></label>
-								<label>admin-ajax <input type="number" min="5" max="3000" class="small-text" name="sentinel[guard_ajax_per_min]" value="<?php echo esc_attr( $settings['guard_ajax_per_min'] ); ?>"></label>
-								<label>REST <input type="number" min="5" max="3000" class="small-text" name="sentinel[guard_rest_per_min]" value="<?php echo esc_attr( $settings['guard_rest_per_min'] ); ?>"></label>
-							</td>
-						</tr>
-						<tr>
-							<th scope="row"><?php esc_html_e( 'Login por conta (10 min)', 'sentinel' ); ?></th>
-							<td>
-								<input type="number" min="1" max="100" class="small-text" name="sentinel[guard_login_user_per_10min]" value="<?php echo esc_attr( $settings['guard_login_user_per_10min'] ); ?>">
-								<span class="sentinel__sub">Segundo balde, independente do IP: impede varredura de contas.</span>
-							</td>
-						</tr>
-						<tr>
-							<th scope="row"><?php esc_html_e( 'Banimento', 'sentinel' ); ?></th>
-							<td>
-								<label>após <input type="number" min="1" max="20" class="small-text" name="sentinel[guard_ban_after]" value="<?php echo esc_attr( $settings['guard_ban_after'] ); ?>"> violações (1/min)</label>
-								<label>por <input type="number" min="60" max="21600" step="60" class="small-text" name="sentinel[guard_ban_ttl]" value="<?php echo esc_attr( $settings['guard_ban_ttl'] ); ?>"> s (dobra a cada reincidência, teto 6 h)</label>
-							</td>
-						</tr>
-						<tr>
-							<th scope="row"><?php esc_html_e( 'IPs liberados', 'sentinel' ); ?></th>
-							<td>
-								<textarea class="regular-text" rows="2" name="sentinel[guard_ips_allow]" placeholder="203.0.113.10, 198.51.100.0/24"><?php echo esc_textarea( $settings['guard_ips_allow'] ); ?></textarea>
-								<p><label><input type="checkbox" name="sentinel[guard_trust_proxy]" value="1" <?php checked( ! empty( $settings['guard_trust_proxy'] ) ); ?>> <?php esc_html_e( 'Confiar em X-Forwarded-For (só atrás de proxy/CDN conhecido)', 'sentinel' ); ?></label></p>
-								<p class="sentinel__sub">Loopback, IP do servidor e a sonda são sempre liberados.</p>
-							</td>
-						</tr>
-						<tr>
-							<th scope="row"><?php esc_html_e( 'Higiene', 'sentinel' ); ?></th>
-							<td>
-								<label><input type="checkbox" name="sentinel[hygiene_heartbeat]" value="1" <?php checked( ! empty( $settings['hygiene_heartbeat'] ) ); ?>> Heartbeat 60 s no admin e desligado no site</label><br>
-								<label><input type="checkbox" name="sentinel[hygiene_block_xmlrpc]" value="1" <?php checked( ! empty( $settings['hygiene_block_xmlrpc'] ) ); ?>> XML-RPC desligado (403)</label><br>
-								<label><input type="checkbox" name="sentinel[hygiene_block_enumeration]" value="1" <?php checked( ! empty( $settings['hygiene_block_enumeration'] ) ); ?>> Bloquear enumeração (?author=, /wp/v2/users)</label><br>
-								<label><input type="checkbox" name="sentinel[hygiene_block_scans]" value="1" <?php checked( ! empty( $settings['hygiene_block_scans'] ) ); ?>> Bloquear varredura (.env, .git, backups, readme)</label>
-							</td>
-						</tr>
-					</table>
+
+					<p class="sentinel__master">
+						<label><input type="checkbox" name="sentinel[guard_enabled]" value="1" <?php checked( ! empty( $settings['guard_enabled'] ) ); ?>> <strong><?php esc_html_e( 'Guardião ativo', 'sentinel' ); ?></strong></label>
+						<span class="sentinel__hint"><?php esc_html_e( 'Desmarcar para de limitar na hora, sem apagar histórico.', 'sentinel' ); ?></span>
+					</p>
+
+					<h3 class="sentinel__h3"><?php esc_html_e( 'Nível de proteção', 'sentinel' ); ?></h3>
+					<p class="sentinel__sub"><?php esc_html_e( 'Escolha o mais parecido com o seu site. Dá para mudar depois.', 'sentinel' ); ?></p>
+
+					<div class="sentinel__tiles">
+						<?php foreach ( $presets as $pname => $p ) : ?>
+							<label class="sentinel__tile<?php echo $preset_now === $pname ? ' is-selected' : ''; ?>" data-preset="<?php echo esc_attr( $pname ); ?>">
+								<input type="radio" name="sentinel[guard_preset]" value="<?php echo esc_attr( $pname ); ?>" <?php checked( $preset_now, $pname ); ?>>
+								<?php if ( 'equilibrado' === $pname ) : ?>
+									<span class="sentinel__tag"><?php esc_html_e( 'recomendado', 'sentinel' ); ?></span>
+								<?php endif; ?>
+								<b><?php echo esc_html( $p['label'] ); ?></b>
+								<span><?php echo esc_html( $p['desc'] ); ?></span>
+							</label>
+						<?php endforeach; ?>
+						<label class="sentinel__tile<?php echo 'custom' === $preset_now ? ' is-selected' : ''; ?>" data-preset="custom">
+							<input type="radio" name="sentinel[guard_preset]" value="custom" <?php checked( $preset_now, 'custom' ); ?>>
+							<b><?php esc_html_e( 'Personalizado', 'sentinel' ); ?></b>
+							<span><?php esc_html_e( 'Você ajustou os números abaixo. Eles continuam valendo.', 'sentinel' ); ?></span>
+						</label>
+					</div>
+
+					<p class="sentinel__summary" id="sentinel-guard-summary">
+						<?php
+						printf(
+							/* translators: 1: páginas por minuto, 2: buscas por minuto */
+							esc_html__( 'Hoje: cada visitante pode abrir %1$s páginas e fazer %2$s buscas por minuto. Passando disso, recebe “espere” por até 1 minuto.', 'sentinel' ),
+							'<b>' . esc_html( number_format_i18n( (int) $settings['guard_general_per_min'] ) ) . '</b>',
+							'<b>' . esc_html( number_format_i18n( (int) $settings['guard_search_per_min'] ) ) . '</b>'
+						);
+						?>
+					</p>
+
+					<details class="sentinel__details">
+						<summary><?php esc_html_e( 'Ajustes avançados (opcional)', 'sentinel' ); ?></summary>
+						<div class="sentinel__details-body">
+							<p class="sentinel__hint"><?php esc_html_e( 'Estes são os números por trás do nível escolhido. Mude só se souber o efeito.', 'sentinel' ); ?></p>
+
+							<div class="sentinel__tablewrap">
+								<table class="sentinel__table sentinel__table--guard">
+									<thead><tr>
+										<th><?php esc_html_e( 'O que é', 'sentinel' ); ?></th>
+										<th><?php esc_html_e( 'Para que serve', 'sentinel' ); ?></th>
+										<th><?php esc_html_e( 'Recomendado', 'sentinel' ); ?></th>
+										<th><?php esc_html_e( 'Seu valor', 'sentinel' ); ?></th>
+									</tr></thead>
+									<tbody>
+										<tr>
+											<td><b><?php esc_html_e( 'Páginas por minuto', 'sentinel' ); ?></b></td>
+											<td class="sentinel__hint"><?php esc_html_e( 'Quantas páginas uma pessoa pode abrir em 1 minuto. Lendo com calma, dá 1 a 3.', 'sentinel' ); ?></td>
+											<td><span class="sentinel__rec">120</span></td>
+											<td><input type="number" min="10" max="3000" class="small-text" data-k="general" name="sentinel[guard_general_per_min]" value="<?php echo esc_attr( $settings['guard_general_per_min'] ); ?>"> <button type="button" class="button-link sentinel__userec" data-rec="general"><?php esc_html_e( 'usar 120', 'sentinel' ); ?></button></td>
+										</tr>
+										<tr>
+											<td><b><?php esc_html_e( 'Buscas por minuto', 'sentinel' ); ?></b><br><span class="sentinel__hint"><?php esc_html_e( 'a mais importante', 'sentinel' ); ?></span></td>
+											<td class="sentinel__hint"><?php esc_html_e( 'A busca é a parte mais cara do site. Uma pessoa faz 1 ou 2 por minuto; um robô faz centenas.', 'sentinel' ); ?></td>
+											<td><span class="sentinel__rec">20</span></td>
+											<td><input type="number" min="2" max="600" class="small-text" data-k="search" name="sentinel[guard_search_per_min]" value="<?php echo esc_attr( $settings['guard_search_per_min'] ); ?>"> <button type="button" class="button-link sentinel__userec" data-rec="search"><?php esc_html_e( 'usar 20', 'sentinel' ); ?></button></td>
+										</tr>
+										<tr>
+											<td><b><?php esc_html_e( 'Login por minuto', 'sentinel' ); ?></b></td>
+											<td class="sentinel__hint"><?php esc_html_e( 'Tentativas de entrar no painel a partir do mesmo computador. Errar a senha 2–3 vezes é normal.', 'sentinel' ); ?></td>
+											<td><span class="sentinel__rec">6</span></td>
+											<td><input type="number" min="2" max="120" class="small-text" data-k="login" name="sentinel[guard_login_per_min]" value="<?php echo esc_attr( $settings['guard_login_per_min'] ); ?>"> <button type="button" class="button-link sentinel__userec" data-rec="login"><?php esc_html_e( 'usar 6', 'sentinel' ); ?></button></td>
+										</tr>
+										<tr>
+											<td><b><?php esc_html_e( 'Login por conta (10 min)', 'sentinel' ); ?></b></td>
+											<td class="sentinel__hint"><?php esc_html_e( 'Protege uma conta específica mesmo que o ataque venha de vários lugares ao mesmo tempo.', 'sentinel' ); ?></td>
+											<td><span class="sentinel__rec">5</span></td>
+											<td><input type="number" min="1" max="100" class="small-text" data-k="user" name="sentinel[guard_login_user_per_10min]" value="<?php echo esc_attr( $settings['guard_login_user_per_10min'] ); ?>"> <button type="button" class="button-link sentinel__userec" data-rec="user"><?php esc_html_e( 'usar 5', 'sentinel' ); ?></button></td>
+										</tr>
+										<tr>
+											<td><b><?php esc_html_e( 'Painel e recursos', 'sentinel' ); ?></b></td>
+											<td class="sentinel__hint"><?php esc_html_e( 'Pedidos do painel e de partes do site que se atualizam sozinhas (admin-ajax).', 'sentinel' ); ?></td>
+											<td><span class="sentinel__rec">60</span></td>
+											<td><input type="number" min="5" max="3000" class="small-text" data-k="ajax" name="sentinel[guard_ajax_per_min]" value="<?php echo esc_attr( $settings['guard_ajax_per_min'] ); ?>"> <button type="button" class="button-link sentinel__userec" data-rec="ajax"><?php esc_html_e( 'usar 60', 'sentinel' ); ?></button></td>
+										</tr>
+										<tr>
+											<td><b><?php esc_html_e( 'API do WordPress', 'sentinel' ); ?></b></td>
+											<td class="sentinel__hint"><?php esc_html_e( 'Usada pelo editor de blocos e por aplicativos conectados (REST).', 'sentinel' ); ?></td>
+											<td><span class="sentinel__rec">60</span></td>
+											<td><input type="number" min="5" max="3000" class="small-text" data-k="rest" name="sentinel[guard_rest_per_min]" value="<?php echo esc_attr( $settings['guard_rest_per_min'] ); ?>"> <button type="button" class="button-link sentinel__userec" data-rec="rest"><?php esc_html_e( 'usar 60', 'sentinel' ); ?></button></td>
+										</tr>
+										<tr>
+											<td><b><?php esc_html_e( 'XML-RPC', 'sentinel' ); ?></b></td>
+											<td class="sentinel__hint"><?php esc_html_e( 'Porta antiga do WordPress usada por ferramentas de ataque. A maioria dos sites não precisa.', 'sentinel' ); ?></td>
+											<td><span class="sentinel__rec"><?php esc_html_e( 'desligado', 'sentinel' ); ?></span></td>
+											<td><span class="sentinel__hint"><?php esc_html_e( 'controlado em Higiene, abaixo', 'sentinel' ); ?></span></td>
+										</tr>
+									</tbody>
+								</table>
+							</div>
+
+							<h4 class="sentinel__h4"><?php esc_html_e( 'Bloqueio e exceções', 'sentinel' ); ?></h4>
+							<p class="sentinel__hint"><?php esc_html_e( 'Depois de alguns minutos seguidos no limite, o endereço fica bloqueado. Se insistir, o tempo dobra (15 min → 30 min → 1 h…) até 6 h, e expira sozinho.', 'sentinel' ); ?></p>
+							<p>
+								<label><?php esc_html_e( 'Bloquear após', 'sentinel' ); ?>
+									<input type="number" min="1" max="20" class="small-text" data-k="ban_after" name="sentinel[guard_ban_after]" value="<?php echo esc_attr( $settings['guard_ban_after'] ); ?>">
+									<?php esc_html_e( 'minutos no limite, por', 'sentinel' ); ?>
+								</label>
+								<label>
+									<input type="number" min="1" max="360" class="small-text" name="sentinel[guard_ban_ttl_min]" value="<?php echo esc_attr( max( 1, (int) round( (int) $settings['guard_ban_ttl'] / 60 ) ) ); ?>">
+									<?php esc_html_e( 'minutos', 'sentinel' ); ?>
+								</label>
+							</p>
+							<p>
+								<label for="s-guard-allow"><?php esc_html_e( 'Endereços que nunca são bloqueados', 'sentinel' ); ?></label><br>
+								<textarea id="s-guard-allow" class="regular-text" rows="2" name="sentinel[guard_ips_allow]" placeholder="ex.: 203.0.113.10, 198.51.100.0/24"><?php echo esc_textarea( $settings['guard_ips_allow'] ); ?></textarea>
+							</p>
+							<p class="sentinel__hint"><?php esc_html_e( 'Use para o IP do seu escritório ou de um serviço de monitoramento (descubra o seu em um site de “qual é meu IP”). Loopback, o próprio servidor e a sonda já são liberados.', 'sentinel' ); ?></p>
+							<p>
+								<label><input type="checkbox" name="sentinel[guard_trust_proxy]" value="1" <?php checked( ! empty( $settings['guard_trust_proxy'] ) ); ?>> <?php esc_html_e( 'Estou atrás de Cloudflare ou proxy', 'sentinel' ); ?></label>
+							</p>
+							<p class="sentinel__hint"><?php esc_html_e( 'Só marque nesse caso: sem proxy, alguém pode se passar por outro endereço.', 'sentinel' ); ?></p>
+						</div>
+					</details>
+
+					<h3 class="sentinel__h3"><?php esc_html_e( 'Higiene do site', 'sentinel' ); ?></h3>
+					<p class="sentinel__sub"><?php esc_html_e( 'Ajustes pequenos que reduzem trabalho do servidor e fecham portas usadas por atacantes.', 'sentinel' ); ?></p>
+
+					<label class="sentinel__check">
+						<input type="checkbox" name="sentinel[hygiene_heartbeat]" value="1" <?php checked( ! empty( $settings['hygiene_heartbeat'] ) ); ?>>
+						<span><b><?php esc_html_e( 'Reduzir o “batimento” do painel', 'sentinel' ); ?></b><br>
+						<span class="sentinel__hint"><?php esc_html_e( 'O painel pergunta ao servidor “tem novidade?” a cada 15 segundos. Passamos para 60 — o salvamento automático continua funcionando.', 'sentinel' ); ?></span></span>
+					</label>
+
+					<label class="sentinel__check">
+						<input type="checkbox" name="sentinel[hygiene_block_enumeration]" value="1" <?php checked( ! empty( $settings['hygiene_block_enumeration'] ) ); ?>>
+						<span><b><?php esc_html_e( 'Esconder a lista de usuários', 'sentinel' ); ?></b><br>
+						<span class="sentinel__hint"><?php esc_html_e( 'Impede descobrir os nomes de usuário do site, que é o primeiro passo de um ataque de senha.', 'sentinel' ); ?></span></span>
+					</label>
+
+					<label class="sentinel__check">
+						<input type="checkbox" name="sentinel[hygiene_block_scans]" value="1" <?php checked( ! empty( $settings['hygiene_block_scans'] ) ); ?>>
+						<span><b><?php esc_html_e( 'Bloquear arquivos de backup e configuração', 'sentinel' ); ?></b><br>
+						<span class="sentinel__hint"><?php esc_html_e( 'Responde “não existe” para .env, .git e backups do wp-config.', 'sentinel' ); ?></span></span>
+					</label>
+
+					<label class="sentinel__check">
+						<input type="checkbox" name="sentinel[hygiene_block_xmlrpc]" value="1" <?php checked( ! empty( $settings['hygiene_block_xmlrpc'] ) ); ?>>
+						<span><b><?php esc_html_e( 'Desligar XML-RPC', 'sentinel' ); ?></b><br>
+						<span class="sentinel__hint"><?php esc_html_e( 'Porta antiga do WordPress usada por ferramentas de ataque. A maioria dos sites não precisa dela.', 'sentinel' ); ?></span></span>
+					</label>
+
 					<?php submit_button( __( 'Salvar guardião', 'sentinel' ) ); ?>
 				</form>
 
-				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="sentinel__tokenform">
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="sentinel__tokenform sentinel__guardclean">
 					<?php wp_nonce_field( 'sentinel_clean' ); ?>
 					<input type="hidden" name="action" value="sentinel_clean">
-					<button class="button button-small"><?php esc_html_e( 'Limpar transients expirados', 'sentinel' ); ?></button>
-					<span class="sentinel__sub">Só apaga o que já venceu — não mexe em transient ativo.</span>
+					<button class="button button-small"><?php esc_html_e( 'Limpar dados temporários vencidos', 'sentinel' ); ?></button>
+					<span class="sentinel__hint"><?php esc_html_e( 'Só apaga o que já venceu — não mexe em transient ativo.', 'sentinel' ); ?></span>
 				</form>
+			</div>
+
+			<div class="sentinel__card">
+				<h2><?php esc_html_e( 'Se algo der errado', 'sentinel' ); ?></h2>
+				<p class="sentinel__sub"><?php esc_html_e( 'Se você for bloqueado por engano, espere 15 minutos ou use um destes caminhos:', 'sentinel' ); ?></p>
+				<ul class="sentinel__list">
+					<li><b><?php esc_html_e( 'Painel:', 'sentinel' ); ?></b> <?php esc_html_e( 'o botão “Desligar por 1 hora”, no cartão acima.', 'sentinel' ); ?></li>
+					<li><b><?php esc_html_e( 'FTP:', 'sentinel' ); ?></b> <?php esc_html_e( 'crie o arquivo', 'sentinel' ); ?> <code>wp-content/sentinel/guard/off.json</code>.</li>
+					<li><b>wp-config.php:</b> <code>define( 'SENTINEL_GUARD_OFF', true );</code></li>
+				</ul>
 			</div>
 
 			<div class="sentinel__card">

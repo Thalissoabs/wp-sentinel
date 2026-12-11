@@ -3,7 +3,7 @@ Contributors: turingtec
 Requires PHP: 7.4
 Requires at least: 6.0
 Tested up to: 7.0
-Stable tag: 0.2.0
+Stable tag: 0.3.0
 License: PolyForm Noncommercial License 1.0.0, com Termos Suplementares de atribuição
 License URI: https://polyformproject.org/licenses/noncommercial/1.0.0
 

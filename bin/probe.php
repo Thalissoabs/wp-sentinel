@@ -19,7 +19,7 @@ if ( PHP_SAPI !== 'cli' ) {
 }
 
 define( 'SENTINEL_CLI', true );
-define( 'SENTINEL_VERSION', '0.2.0' );
+define( 'SENTINEL_VERSION', '0.3.0' );
 
 $root = dirname( __FILE__, 5 ); // .../public_html
 

@@ -4,6 +4,31 @@ Todas as mudanças relevantes deste plugin são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o
 versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.0] — 2026-12-11
+
+### Adicionado
+
+- **Níveis de proteção**: Leve, Equilibrado (recomendado) e Firme preenchem todos os
+  números de uma vez; ao editar qualquer valor, o nível vira **Personalizado**
+  automaticamente (detectado pelo servidor, não só pela tela).
+- **Explicação em linguagem simples** em cada campo: o que é, para que serve e o valor
+  recomendado em selo — com atalho “usar X” por linha.
+- **Resumo em uma frase** (“hoje: até 120 páginas e 20 buscas por minuto…”) que acompanha
+  os números enquanto são editados.
+- **Aviso de valor arriscado**: busca abaixo de 5 mostra alerta no campo e no resumo.
+- **Bloco “Se algo der errado”** com os três caminhos de recuperação (painel, FTP,
+  constante).
+- TTL do bloqueio exibido em **minutos** (o servidor converte para segundos).
+
+### Alterado
+
+- Formulário do guardião reorganizado: interruptor mestre → nível → resumo → ajustes
+  avançados (fechados) → higiene → salvar.
+- **Funciona sem JavaScript**: o rádio de nível chega ao servidor e, se os números não
+  foram editados, o servidor aplica o preset escolhido.
+- Tabela de bloqueios por classe saiu da vista principal: virou contagem resumida na
+  linha de status (o detalhe continua disponível na API do painel).
+
 ## [0.2.0] — 2026-12-11
 
 ### Adicionado
