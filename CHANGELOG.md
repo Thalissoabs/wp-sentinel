@@ -4,6 +4,41 @@ Todas as mudanças relevantes deste plugin são registradas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o
 versionamento segue [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.2.0] — 2026-12-11
+
+### Adicionado
+
+- **Guardião de borda** (`includes/class-sentinel-guard.php`): orçamento por endpoint e
+  por IP, decisão antes da query principal, contadores em APCu (quando existe) ou arquivo
+  com `flock`, sem tocar o banco.
+- **Dois baldes no login**: limite por IP e limite por conta/10 min, independentes —
+  impede varredura de contas distribuída entre IPs.
+- **Banimento progressivo** com TTL (15 min dobrando até 6 h), sempre expirável.
+- **404 barato** para enumeração (`?author=`, `/wp/v2/users`) e varredura (`.env`,
+  `.git`, `vendor`, backups de `wp-config`, `readme.html`), sem carregar o WordPress.
+- **Higiene** (`includes/class-sentinel-hygiene.php`): XML-RPC desligado, heartbeat de
+  60 s no admin e desligado no site, limpeza de transients expirados em lote.
+- **Kill switch em três lugares**: constante `SENTINEL_GUARD_OFF`, botão no painel
+  (desliga por 1 h) e arquivo `wp-content/sentinel/guard/off.json`.
+- **Painel do guardião**: status, contagem de bloqueios por classe em 24 h, limites
+  configuráveis, lista de IPs liberados e opção de confiar em `X-Forwarded-For`.
+- `docs/PRIVACY.md` com a avaliação de interesse legítimo para o uso de hash de IP.
+
+### Segurança
+
+- IP nunca é armazenado: o contador usa `HMAC-SHA256` com sal rotativo diário e estado
+  apagado em 6 h.
+- Whitelist obrigatória: loopback, `SERVER_ADDR`, UA da sonda e lista do admin.
+- Falha aberto: contador indisponível não bloqueia requisição.
+- Sessão autenticada recebe multiplicador (5×), nunca isenção total.
+- `bin/probe.php` poda estado velho do guardião; falha de poda não derruba a sonda.
+
+### Alterado
+
+- `Sentinel_Plugin::update_settings()` invalida o cache de configuração do guardião.
+- `Sentinel_Store::maybe_prune()` continua cuidando do histórico; o estado do guardião
+  tem poda própria.
+
 ## [0.1.0] — 2026-12-11
 
 Primeira versão pública.

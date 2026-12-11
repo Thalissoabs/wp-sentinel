@@ -20,6 +20,9 @@ class Sentinel_Admin {
 		add_action( 'admin_post_sentinel_save', array( __CLASS__, 'handle_save' ) );
 		add_action( 'admin_post_sentinel_now', array( __CLASS__, 'handle_now' ) );
 		add_action( 'admin_post_sentinel_token', array( __CLASS__, 'handle_token' ) );
+		add_action( 'admin_post_sentinel_guard', array( __CLASS__, 'handle_guard' ) );
+		add_action( 'admin_post_sentinel_clean', array( __CLASS__, 'handle_clean' ) );
+		add_action( 'admin_post_sentinel_guard_off', array( __CLASS__, 'handle_guard_off' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'assets' ) );
 	}
 
@@ -114,6 +117,86 @@ class Sentinel_Admin {
 	/* --------------------------------------------------------------------
 	 * Tela
 	 * ------------------------------------------------------------------ */
+	/** Salva as opções do guardião e da higiene. */
+	public static function handle_guard() {
+		if ( ! current_user_can( self::capability() ) ) {
+			wp_die( esc_html__( 'Sem permissão.', 'sentinel' ) );
+		}
+		check_admin_referer( 'sentinel_guard' );
+
+		$in = isset( $_POST['sentinel'] ) ? (array) wp_unslash( $_POST['sentinel'] ) : array();
+
+		$clamp = static function ( $key, $default, $min, $max ) use ( $in ) {
+			$value = isset( $in[ $key ] ) ? (int) $in[ $key ] : (int) $default;
+			return max( (int) $min, min( (int) $max, $value ) );
+		};
+
+		Sentinel_Plugin::update_settings(
+			array(
+				'guard_enabled'              => empty( $in['guard_enabled'] ) ? 0 : 1,
+				'guard_general_per_min'      => $clamp( 'guard_general_per_min', 120, 10, 3000 ),
+				'guard_search_per_min'       => $clamp( 'guard_search_per_min', 20, 2, 600 ),
+				'guard_login_per_min'        => $clamp( 'guard_login_per_min', 6, 2, 120 ),
+				'guard_login_user_per_10min' => $clamp( 'guard_login_user_per_10min', 5, 1, 100 ),
+				'guard_xmlrpc_per_min'       => $clamp( 'guard_xmlrpc_per_min', 3, 1, 120 ),
+				'guard_ajax_per_min'         => $clamp( 'guard_ajax_per_min', 60, 5, 3000 ),
+				'guard_rest_per_min'         => $clamp( 'guard_rest_per_min', 60, 5, 3000 ),
+				'guard_ban_after'            => $clamp( 'guard_ban_after', 3, 1, 20 ),
+				'guard_ban_ttl'              => $clamp( 'guard_ban_ttl', 900, 60, 21600 ),
+				'guard_trust_proxy'          => empty( $in['guard_trust_proxy'] ) ? 0 : 1,
+				'guard_ips_allow'            => sanitize_textarea_field( isset( $in['guard_ips_allow'] ) ? $in['guard_ips_allow'] : '' ),
+				'hygiene_heartbeat'          => empty( $in['hygiene_heartbeat'] ) ? 0 : 1,
+				'hygiene_block_xmlrpc'       => empty( $in['hygiene_block_xmlrpc'] ) ? 0 : 1,
+				'hygiene_block_enumeration'  => empty( $in['hygiene_block_enumeration'] ) ? 0 : 1,
+				'hygiene_block_scans'        => empty( $in['hygiene_block_scans'] ) ? 0 : 1,
+			)
+		);
+
+		wp_safe_redirect( add_query_arg( array( 'page' => self::PAGE, 'sentinel_msg' => 'guard' ), admin_url( 'admin.php' ) ) );
+		exit;
+	}
+
+	/** Limpa transients expirados (ação segura: só apaga o que já venceu). */
+	public static function handle_clean() {
+		if ( ! current_user_can( self::capability() ) ) {
+			wp_die( esc_html__( 'Sem permissão.', 'sentinel' ) );
+		}
+		check_admin_referer( 'sentinel_clean' );
+
+		$result = Sentinel_Hygiene::clean_transients();
+
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'         => self::PAGE,
+					'sentinel_msg' => 'cleaned',
+					'sentinel_n'   => (int) $result['deleted'],
+				),
+				admin_url( 'admin.php' )
+			)
+		);
+		exit;
+	}
+
+	/** Desliga o guardião por 1 h (ou religa) sem sair do painel. */
+	public static function handle_guard_off() {
+		if ( ! current_user_can( self::capability() ) ) {
+			wp_die( esc_html__( 'Sem permissão.', 'sentinel' ) );
+		}
+		check_admin_referer( 'sentinel_guard_off' );
+
+		$do = isset( $_POST['sentinel_do'] ) ? sanitize_key( wp_unslash( $_POST['sentinel_do'] ) ) : '';
+		if ( 'off' === $do ) {
+			Sentinel_Guard::set_off( 60 );
+			$msg = 'guardoff';
+		} else {
+			Sentinel_Guard::clear_off();
+			$msg = 'guardon';
+		}
+
+		wp_safe_redirect( add_query_arg( array( 'page' => self::PAGE, 'sentinel_msg' => $msg ), admin_url( 'admin.php' ) ) );
+		exit;
+	}
 
 	public static function render() {
 		if ( ! current_user_can( self::capability() ) ) {
@@ -166,10 +249,21 @@ class Sentinel_Admin {
 			// Mensagem de retorno: chave fixa → texto fixo (nada do usuário é ecoado).
 			$smsg    = isset( $_GET['sentinel_msg'] ) ? sanitize_key( wp_unslash( $_GET['sentinel_msg'] ) ) : '';
 			$notices = array(
-				'probed'  => array( 'success', __( 'Medição executada agora.', 'sentinel' ) ),
-				'saved'   => array( 'success', __( 'Configurações salvas.', 'sentinel' ) ),
-				'token'   => array( 'success', __( 'Novo token gerado. Atualize o cron ou a URL que o utiliza.', 'sentinel' ) ),
-				'skipped' => array( 'warning', __( 'O último ciclo tem menos de 60 segundos — aguarde para medir de novo.', 'sentinel' ) ),
+				'probed'   => array( 'success', __( 'Medição executada agora.', 'sentinel' ) ),
+				'saved'    => array( 'success', __( 'Configurações salvas.', 'sentinel' ) ),
+				'token'    => array( 'success', __( 'Novo token gerado. Atualize o cron ou a URL que o utiliza.', 'sentinel' ) ),
+				'skipped'  => array( 'warning', __( 'O último ciclo tem menos de 60 segundos — aguarde para medir de novo.', 'sentinel' ) ),
+				'guard'    => array( 'success', __( 'Guardião: configurações salvas.', 'sentinel' ) ),
+				'guardoff' => array( 'warning', __( 'Guardião desligado por 1 hora (as regras param de ser aplicadas).', 'sentinel' ) ),
+				'guardon'  => array( 'success', __( 'Guardião religado.', 'sentinel' ) ),
+				'cleaned'  => array(
+					'success',
+					sprintf(
+						/* translators: %d: quantidade de transients removidos */
+						__( 'Transients expirados removidos: %d.', 'sentinel' ),
+						isset( $_GET['sentinel_n'] ) ? (int) $_GET['sentinel_n'] : 0
+					),
+				),
 			);
 			if ( isset( $notices[ $smsg ] ) ) :
 				?>
@@ -307,6 +401,118 @@ class Sentinel_Admin {
 			<?php endif; ?>
 
 			<div class="sentinel__card">
+				<h2>Guardião — contenção e higiene</h2>
+				<p class="sentinel__sub">Limita requisições caras (busca, login, XML-RPC, REST, admin-ajax) <strong>antes</strong> de elas consumirem PHP e MySQL. Não guarda IP: contador usa hash com sal diário, apagado em 6 h. Toda punição expira sozinha.</p>
+
+				<?php
+				$off_until = Sentinel_Guard::off_until();
+				$gstats    = Sentinel_Guard::stats();
+				$g_active  = ! empty( $settings['guard_enabled'] ) && $off_until <= time();
+				?>
+				<p>
+					<?php if ( $off_until > time() ) : ?>
+						<span class="sentinel__pill sentinel__pill--warn">desligado até <?php echo esc_html( get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $off_until ), 'H:i' ) ); ?></span>
+					<?php elseif ( empty( $settings['guard_enabled'] ) ) : ?>
+						<span class="sentinel__pill sentinel__pill--warn">desativado</span>
+					<?php else : ?>
+						<span class="sentinel__pill sentinel__pill--ok">ativo</span>
+					<?php endif; ?>
+
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="sentinel__tokenform">
+						<?php wp_nonce_field( 'sentinel_guard_off' ); ?>
+						<input type="hidden" name="action" value="sentinel_guard_off">
+						<?php if ( $g_active ) : ?>
+							<input type="hidden" name="sentinel_do" value="off">
+							<button class="button button-small"><?php esc_html_e( 'Desligar por 1 hora', 'sentinel' ); ?></button>
+						<?php else : ?>
+							<input type="hidden" name="sentinel_do" value="on">
+							<button class="button button-small"><?php esc_html_e( 'Religar agora', 'sentinel' ); ?></button>
+						<?php endif; ?>
+					</form>
+				</p>
+
+				<?php if ( ! empty( $gstats ) ) : ?>
+					<div class="sentinel__tablewrap">
+						<table class="sentinel__table">
+							<thead><tr><th>Classe barrada (24 h)</th><th>Requisições</th><th>Bans</th></tr></thead>
+							<tbody>
+							<?php foreach ( array_slice( $gstats, 0, 8, true ) as $gclass => $counts ) : ?>
+								<tr>
+									<td><?php echo esc_html( self::guard_label( $gclass ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $counts['n'] ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $counts['ban'] ) ); ?></td>
+								</tr>
+							<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
+				<?php else : ?>
+					<p class="sentinel__sub">Nenhuma requisição barrada nas últimas 24 h.</p>
+				<?php endif; ?>
+
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+					<?php wp_nonce_field( 'sentinel_guard' ); ?>
+					<input type="hidden" name="action" value="sentinel_guard">
+					<table class="form-table" role="presentation">
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Guardião', 'sentinel' ); ?></th>
+							<td><label><input type="checkbox" name="sentinel[guard_enabled]" value="1" <?php checked( ! empty( $settings['guard_enabled'] ) ); ?>> <?php esc_html_e( 'Ativo (recomendado)', 'sentinel' ); ?></label></td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Limites por minuto (IP)', 'sentinel' ); ?></th>
+							<td>
+								<label>geral <input type="number" min="10" max="3000" class="small-text" name="sentinel[guard_general_per_min]" value="<?php echo esc_attr( $settings['guard_general_per_min'] ); ?>"></label>
+								<label>busca <input type="number" min="2" max="600" class="small-text" name="sentinel[guard_search_per_min]" value="<?php echo esc_attr( $settings['guard_search_per_min'] ); ?>"></label>
+								<label>login <input type="number" min="2" max="120" class="small-text" name="sentinel[guard_login_per_min]" value="<?php echo esc_attr( $settings['guard_login_per_min'] ); ?>"></label>
+								<label>XML-RPC <input type="number" min="1" max="120" class="small-text" name="sentinel[guard_xmlrpc_per_min]" value="<?php echo esc_attr( $settings['guard_xmlrpc_per_min'] ); ?>"></label>
+								<label>admin-ajax <input type="number" min="5" max="3000" class="small-text" name="sentinel[guard_ajax_per_min]" value="<?php echo esc_attr( $settings['guard_ajax_per_min'] ); ?>"></label>
+								<label>REST <input type="number" min="5" max="3000" class="small-text" name="sentinel[guard_rest_per_min]" value="<?php echo esc_attr( $settings['guard_rest_per_min'] ); ?>"></label>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Login por conta (10 min)', 'sentinel' ); ?></th>
+							<td>
+								<input type="number" min="1" max="100" class="small-text" name="sentinel[guard_login_user_per_10min]" value="<?php echo esc_attr( $settings['guard_login_user_per_10min'] ); ?>">
+								<span class="sentinel__sub">Segundo balde, independente do IP: impede varredura de contas.</span>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Banimento', 'sentinel' ); ?></th>
+							<td>
+								<label>após <input type="number" min="1" max="20" class="small-text" name="sentinel[guard_ban_after]" value="<?php echo esc_attr( $settings['guard_ban_after'] ); ?>"> violações (1/min)</label>
+								<label>por <input type="number" min="60" max="21600" step="60" class="small-text" name="sentinel[guard_ban_ttl]" value="<?php echo esc_attr( $settings['guard_ban_ttl'] ); ?>"> s (dobra a cada reincidência, teto 6 h)</label>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'IPs liberados', 'sentinel' ); ?></th>
+							<td>
+								<textarea class="regular-text" rows="2" name="sentinel[guard_ips_allow]" placeholder="203.0.113.10, 198.51.100.0/24"><?php echo esc_textarea( $settings['guard_ips_allow'] ); ?></textarea>
+								<p><label><input type="checkbox" name="sentinel[guard_trust_proxy]" value="1" <?php checked( ! empty( $settings['guard_trust_proxy'] ) ); ?>> <?php esc_html_e( 'Confiar em X-Forwarded-For (só atrás de proxy/CDN conhecido)', 'sentinel' ); ?></label></p>
+								<p class="sentinel__sub">Loopback, IP do servidor e a sonda são sempre liberados.</p>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Higiene', 'sentinel' ); ?></th>
+							<td>
+								<label><input type="checkbox" name="sentinel[hygiene_heartbeat]" value="1" <?php checked( ! empty( $settings['hygiene_heartbeat'] ) ); ?>> Heartbeat 60 s no admin e desligado no site</label><br>
+								<label><input type="checkbox" name="sentinel[hygiene_block_xmlrpc]" value="1" <?php checked( ! empty( $settings['hygiene_block_xmlrpc'] ) ); ?>> XML-RPC desligado (403)</label><br>
+								<label><input type="checkbox" name="sentinel[hygiene_block_enumeration]" value="1" <?php checked( ! empty( $settings['hygiene_block_enumeration'] ) ); ?>> Bloquear enumeração (?author=, /wp/v2/users)</label><br>
+								<label><input type="checkbox" name="sentinel[hygiene_block_scans]" value="1" <?php checked( ! empty( $settings['hygiene_block_scans'] ) ); ?>> Bloquear varredura (.env, .git, backups, readme)</label>
+							</td>
+						</tr>
+					</table>
+					<?php submit_button( __( 'Salvar guardião', 'sentinel' ) ); ?>
+				</form>
+
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="sentinel__tokenform">
+					<?php wp_nonce_field( 'sentinel_clean' ); ?>
+					<input type="hidden" name="action" value="sentinel_clean">
+					<button class="button button-small"><?php esc_html_e( 'Limpar transients expirados', 'sentinel' ); ?></button>
+					<span class="sentinel__sub">Só apaga o que já venceu — não mexe em transient ativo.</span>
+				</form>
+			</div>
+
+			<div class="sentinel__card">
 				<h2>Configurações</h2>
 				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 					<?php wp_nonce_field( 'sentinel_save' ); ?>
@@ -350,6 +556,25 @@ class Sentinel_Admin {
 	/* --------------------------------------------------------------------
 	 * Componentes
 	 * ------------------------------------------------------------------ */
+
+	/** Rótulo humano para as classes do guardião. */
+	private static function guard_label( $class ) {
+		$map = array(
+			'general'         => __( 'Geral (páginas)', 'sentinel' ),
+			'search'          => __( 'Busca (?s=)', 'sentinel' ),
+			'login'           => __( 'Login (IP)', 'sentinel' ),
+			'login_user'      => __( 'Login (conta)', 'sentinel' ),
+			'xmlrpc'          => __( 'XML-RPC', 'sentinel' ),
+			'xmlrpc_off'      => __( 'XML-RPC (desligado)', 'sentinel' ),
+			'rest'            => __( 'REST API', 'sentinel' ),
+			'ajax'            => __( 'admin-ajax', 'sentinel' ),
+			'scan'            => __( 'Varredura de arquivos', 'sentinel' ),
+			'enum_author'     => __( 'Enumeração (?author=)', 'sentinel' ),
+			'enum_rest_users' => __( 'Enumeração (REST users)', 'sentinel' ),
+			'banido'          => __( 'Banido (403)', 'sentinel' ),
+		);
+		return isset( $map[ $class ] ) ? $map[ $class ] : $class;
+	}
 
 	private static function label( $level ) {
 		$map = array(

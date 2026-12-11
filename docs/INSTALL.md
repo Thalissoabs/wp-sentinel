@@ -92,6 +92,28 @@ atualiza MySQL/PHP e reaproveita o último TTFB medido pelo cron (o painel sinal
 4. `https://SEUSITE/wp-content/sentinel/AAAA-MM.jsonl` responde **403**.
 5. `curl https://SEUSITE/wp-json/sentinel/v1/probe` sem token responde **401**.
 
+## Guardião (contenção)
+
+Vem ativado junto com o plugin. Antes de confiar nele:
+
+1. **Sentinel → Guardião**: revise os limites (padrão: busca 20/min, login 6/min, geral
+   120/min). Suba os números se o site tiver muitas pessoas atrás do mesmo IP (escritório,
+   universidade, operadora móvel).
+2. **Atrás de Cloudflare/proxy?** Marque “Confiar em X-Forwarded-For” e inclua o IP de
+   saída da equipe em “IPs liberados”. Sem proxy, deixe desmarcado — o cabeçalho é
+   falsificável.
+3. **Teste de falso positivo**: navegue normalmente por dois minutos (busca, login, admin)
+   e confirme que nada recebeu `429`.
+
+### Se você ficar bloqueado
+
+- Espere o `Retry-After` (15 min no primeiro nível; dobra na reincidência, teto 6 h).
+- **Por FTP/Gerenciador de Arquivos**: apague ou crie
+  `wp-content/sentinel/guard/off.json`. Enquanto o arquivo existir com `until` no futuro,
+  o guardião não age. Apagar o arquivo religa.
+- **No `wp-config.php`**: `define( 'SENTINEL_GUARD_OFF', true );`
+- **No painel**: botão “Desligar por 1 hora” (não exige FTP).
+
 ## Solução de problemas
 
 | Sintoma | Causa provável | O que fazer |

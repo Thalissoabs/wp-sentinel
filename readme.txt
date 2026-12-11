@@ -3,7 +3,7 @@ Contributors: turingtec
 Requires PHP: 7.4
 Requires at least: 6.0
 Tested up to: 7.0
-Stable tag: 0.1.0
+Stable tag: 0.2.0
 License: PolyForm Noncommercial License 1.0.0, com Termos Suplementares de atribuição
 License URI: https://polyformproject.org/licenses/noncommercial/1.0.0
 
@@ -41,6 +41,24 @@ quando o site está pendurado.
    O token fica em Sentinel → Agendamento e pode ser regenerado a qualquer momento.
 4. Abra **Sentinel** no menu do admin e clique em “Medir agora” para o primeiro ciclo.
 
+== Guardião (contenção) ==
+
+Além de medir, o plugin limita o custo por requisição **antes** de o trabalho caro
+acontecer. Limites por minuto, por IP, com resposta `429` e banimento progressivo para
+quem insiste:
+
+* geral 120/min, busca 20/min, login 6/min (+ 5 tentativas por conta a cada 10 min),
+  XML-RPC 3/min, admin-ajax 60/min, REST 60/min;
+* enumeração (`?author=`, `/wp/v2/users`) e varredura (`.env`, `.git`, backups) recebem
+  `404` barato, sem carregar o WordPress;
+* XML-RPC desligado por padrão; heartbeat do admin em 60 s e desligado no site;
+* nenhum IP é gravado: o contador usa hash com sal rotativo diário, apagado em 6 h;
+* toda punição expira (15 min, dobrando até o teto de 6 h);
+* loopback, IP do servidor, a sonda e a lista de IPs do admin nunca são limitados.
+
+Desligar: constante `SENTINEL_GUARD_OFF` no `wp-config.php`, o botão “Desligar por 1
+hora” no painel, ou o arquivo `wp-content/sentinel/guard/off.json` (criável por FTP).
+
 == Perguntas frequentes ==
 
 **Precisa do Cloudflare?** Não. Tudo roda no próprio servidor.
@@ -50,6 +68,14 @@ tráfego de um site pequeno).
 apenas métricas — nenhuma credencial ou dado de usuário.
 **Posso usar em cliente/empresa?** Sim, para uso próprio. Vender o plugin, cobrar por
 ele ou embuti-lo em produto comercial não é permitido pela licença.
+**O guardião bloqueia visitante?** Os limites são generosos de propósito (busca 20/min é
+uso humano; bot faz centenas). Além disso, quem está logado tem orçamento 5× maior,
+loopback e IP do servidor nunca são limitados, e toda punição expira.
+
+**Fiquei bloqueado. E agora?** Espere o `Retry-After` (15 min no primeiro nível) ou
+desligue pelo arquivo `wp-content/sentinel/guard/off.json`, criável por FTP/Gerenciador
+de Arquivos. O botão do painel faz o mesmo sem sair do navegador.
+
 **Preciso manter os créditos?** Sim. A citação “Desenvolvido por Thalisson André —
 TuringTec LTDA” é obrigatória (ver LICENSE).
 

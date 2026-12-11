@@ -19,18 +19,25 @@ if ( PHP_SAPI !== 'cli' ) {
 }
 
 define( 'SENTINEL_CLI', true );
-define( 'SENTINEL_VERSION', '0.1.0' );
+define( 'SENTINEL_VERSION', '0.2.0' );
 
 $root = dirname( __FILE__, 5 ); // .../public_html
 
 require_once $root . '/wp-content/plugins/sentinel/includes/class-sentinel-store.php';
 require_once $root . '/wp-content/plugins/sentinel/includes/class-sentinel-probe.php';
 require_once $root . '/wp-content/plugins/sentinel/includes/class-sentinel-render.php';
+require_once $root . '/wp-content/plugins/sentinel/includes/class-sentinel-guard.php';
 
 $started = microtime( true );
 
 try {
 	$cycle = Sentinel_Probe::run( 'cli' );
+	// Poda estado velho do guardião. Falhar aqui não pode derrubar a sonda.
+	try {
+		Sentinel_Guard::prune();
+	} catch ( Throwable $e ) {
+		unset( $e );
+	}
 } catch ( Throwable $e ) {
 	fwrite( STDERR, 'Sentinel: ' . $e->getMessage() . PHP_EOL );
 	exit( 1 );

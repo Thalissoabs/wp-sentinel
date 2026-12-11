@@ -3,7 +3,7 @@
  * Plugin Name:       Sentinel — Monitor de Desempenho
  * Plugin URI:        https://github.com/Thalissoabs/wp-sentinel
  * Description:       Sonda o próprio site a cada 5 minutos (HTTP, MySQL, PHP e WP-Cron) e grava um histórico que explica por que ele fica lento — inclusive com o WordPress fora do ar.
- * Version:           0.1.0
+ * Version:           0.2.0
  * Requires PHP:      7.4
  * Requires at least: 6.0
  * Author:            TuringTec LTDA
@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SENTINEL_VERSION', '0.1.0' );
+define( 'SENTINEL_VERSION', '0.2.0' );
 define( 'SENTINEL_FILE', __FILE__ );
 define( 'SENTINEL_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SENTINEL_URL', plugin_dir_url( __FILE__ ) );
@@ -33,7 +33,17 @@ define( 'SENTINEL_URL', plugin_dir_url( __FILE__ ) );
 require_once SENTINEL_DIR . 'includes/class-sentinel-store.php';
 require_once SENTINEL_DIR . 'includes/class-sentinel-probe.php';
 require_once SENTINEL_DIR . 'includes/class-sentinel-render.php';
+require_once SENTINEL_DIR . 'includes/class-sentinel-guard.php';
+require_once SENTINEL_DIR . 'includes/class-sentinel-hygiene.php';
 require_once SENTINEL_DIR . 'includes/class-sentinel-admin.php';
+
+/*
+ * O guardião precisa decidir ANTES de o WordPress montar a query principal.
+ * Este é o ponto mais cedo que um plugin comum alcança (o carregamento do
+ * arquivo); um mu-plugin rodaria um pouco antes, mas exigiria escrever em
+ * wp-content/mu-plugins — mais um lugar para quebrar na hospedagem.
+ */
+Sentinel_Guard::boot();
 
 /**
  * Bootstrap do plugin: opções, cron, REST, log de requisições lentas.
@@ -56,6 +66,8 @@ final class Sentinel_Plugin {
 		add_action( self::CRON_HOOK, array( __CLASS__, 'run_probe_cron' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_rest' ) );
 		add_action( 'shutdown', array( __CLASS__, 'log_slow_request' ), 0 );
+
+		Sentinel_Hygiene::init();
 
 		if ( is_admin() ) {
 			Sentinel_Admin::init();
@@ -81,6 +93,25 @@ final class Sentinel_Plugin {
 			'http_timeout'      => 20,
 			'alert_after_bad'   => 2,
 			'max_slow_per_hour' => 30,
+
+			// Guardião (P0). Limites generosos de propósito: o alvo é bot,
+			// não visitante. Tudo configurável no painel.
+			'guard_enabled'              => 1,
+			'guard_general_per_min'      => 120,
+			'guard_search_per_min'       => 20,
+			'guard_login_per_min'        => 6,
+			'guard_login_user_per_10min' => 5,
+			'guard_xmlrpc_per_min'       => 3,
+			'guard_ajax_per_min'         => 60,
+			'guard_rest_per_min'         => 60,
+			'guard_ban_after'            => 3,
+			'guard_ban_ttl'              => 900,
+			'guard_trust_proxy'          => 0,
+			'guard_ips_allow'            => '',
+			'hygiene_heartbeat'          => 1,
+			'hygiene_block_xmlrpc'       => 1,
+			'hygiene_block_enumeration'  => 1,
+			'hygiene_block_scans'        => 1,
 		);
 	}
 
@@ -95,6 +126,9 @@ final class Sentinel_Plugin {
 	public static function update_settings( array $values ) {
 		$settings = array_merge( self::settings(), $values );
 		update_option( self::OPTION, $settings, false );
+		if ( class_exists( 'Sentinel_Guard' ) ) {
+			Sentinel_Guard::reset(); // a configuração do guardião mudou agora.
+		}
 		Sentinel_Store::write_runtime(
 			array(
 				'home'        => isset( $settings['probe_home'] ) ? $settings['probe_home'] : home_url( '/' ),
@@ -138,6 +172,7 @@ final class Sentinel_Plugin {
 		if ( $cycle ) {
 			$settings = self::settings();
 			Sentinel_Store::maybe_prune( (int) $settings['retention_days'] );
+			Sentinel_Guard::prune();
 		}
 	}
 

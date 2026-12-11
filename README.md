@@ -2,7 +2,7 @@
 
 ![PHP](https://img.shields.io/badge/PHP-7.4%2B-777BB4)
 ![WordPress](https://img.shields.io/badge/WordPress-6.0%2B-21759B)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.1.0-informational)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.2.0-informational)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-PolyForm%20NC%201.0.0-blue)
 
 Plugin de WordPress que **mede o próprio site por fora do WordPress** — HTTP, MySQL,
@@ -53,6 +53,39 @@ contexto e pico de memória), o que pega o problema entre duas medições.
   cabeçalho, com freio de um ciclo por minuto.
 - **TLS verificado** nas medições, usando o CA bundle que já vem com o WordPress.
 - **Rotação de token** pelo painel, com exibição mascarada.
+- **Guardião (desde 0.2.0)**: limita busca, login, XML-RPC, REST e `admin-ajax` por IP,
+  com `429`, banimento progressivo e `404` barato para varredura e enumeração.
+- **Higiene**: XML-RPC desligado, heartbeat de 60 s no admin, limpeza de transients
+  expirados em um clique.
+
+## Guardião — contenção antes do trabalho caro
+
+Medir mostra o problema; conter evita que ele aconteça. O guardião roda no carregamento
+do plugin (antes da query principal) e decide em microssegundos:
+
+| Endpoint | Limite padrão | Por quê |
+|---|---|---|
+| geral | 120/min | navegação normal |
+| busca (`?s=`) | 20/min | é o hit mais caro de bot num WordPress |
+| login | 6/min + **5 por conta/10 min** | dois baldes: IP e identidade |
+| XML-RPC | desligado (403) | multicall testa vários logins por requisição |
+| `admin-ajax` | 60/min | heartbeat e polling |
+| REST | 60/min | API e enumeração |
+
+Regras de segurança embutidas:
+
+- **nunca** limita loopback, IP do próprio servidor, a sonda, ou IPs da lista do admin;
+- sessão logada tem orçamento 5× maior (não isenção — cookie forjado ganha folga, não passe livre);
+- **toda punição expira**: `429` com `Retry-After`; reincidência vira ban de 15 min,
+  dobrando até o teto de 6 h;
+- **nenhum IP é gravado**: o contador usa hash com sal rotativo diário e é apagado em 6 h;
+- **falha aberto**: se não der para contar, a requisição passa;
+- **kill switch em três lugares** — constante `SENTINEL_GUARD_OFF`, botão no painel
+  (“Desligar por 1 hora”) e arquivo `wp-content/sentinel/guard/off.json` criável por FTP.
+
+Custo medido: ~1 µs de CPU para classificar e contar. Em hospedagem sem APCu há uma
+leitura e uma escrita de arquivo por requisição dinâmica (dezenas de µs em Linux); com
+APCu, o contador fica em memória.
 
 ## Como funciona
 
@@ -138,6 +171,12 @@ a retenção configurada. Os e-mails de alerta saem pelo próprio `mail()` do ho
   interno (para isso seria necessário um profiler).
 - O WP-Cron é rede de segurança: durante um incidente ele não roda — por isso o cron
   do sistema é obrigatório para uma série confiável.
+- O banimento por IP é **contornável** por proxy residencial e é a última camada, não a
+  primeira: o ganho principal vem do orçamento por endpoint e da higiene.
+- O guardião roda em PHP: se o gargalo for servir arquivo estático, ele não ajuda; se for
+  PHP/MySQL (o caso comum), corta a requisição antes do trabalho caro.
+- Cache de página anônimo e `stale-if-error` estão planejados (fase P3 do roadmap) e
+  ainda **não** existem neste plugin.
 
 ## Licença
 

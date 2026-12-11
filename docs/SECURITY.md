@@ -59,11 +59,29 @@ usado por administradores. Não há API pública de escrita.
 - Requisições lentas: no máximo 30 registros por hora.
 - Alertas: no máximo um e-mail a cada 30 min, após dois ciclos degradados.
 
+**Guardião (0.2.0+)**
+
+- Decide no carregamento do plugin, antes da query principal, sem consultar o banco por
+  requisição (APCu quando existe; senão arquivo com `LOCK_EX`).
+- **IP nunca é persistido**: `HMAC-SHA256` com sal derivado do token do plugin + data
+  (rotativo diário), truncado; estado apagado em 6 h.
+- **Whitelist obrigatória**: loopback, `SERVER_ADDR`, UA da sonda, lista do admin — a
+  barreira contra autobloqueio.
+- **Toda punição expira**: `429` com `Retry-After`; ban progressivo com teto de 6 h.
+- **Falha aberto**: erro de contador/IO não bloqueia tráfego.
+- **Kill switch em três lugares** e recuperação documentada (arquivo `off.json` por FTP).
+- Sessão com cookie de login recebe 5× o orçamento (não isenção), o que limita o custo de
+  um cookie forjado sem quebrar o editor de blocos.
+- `guard_trust_proxy` vem **desligado**: `X-Forwarded-For` é falsificável e só deve ser
+  usado atrás de proxy/CDN conhecido.
+- Auditoria agregada por classe/dia, sem IP e sem URL.
+
 ## O que o plugin NÃO faz
 
 - Não envia dados para servidores externos (sem telemetria, sem licença online).
 - Não expõe credenciais na página de status: apenas métricas.
-- Não registra IP, user-agent ou corpo de requisição.
+- Não registra IP: o guardião usa hash com sal diário; também não registra user-agent nem
+  corpo de requisição.
 - Não executa código remoto, não atualiza a si mesmo.
 
 ## Áreas sensíveis para quem for auditar

@@ -10,6 +10,8 @@
 | `includes/class-sentinel-render.php` | HTML da página de emergência (inline CSS, zero dependências) | não |
 | `includes/class-sentinel-admin.php` | tela do admin, formulários, nonces, capabilities | sim |
 | `sentinel.php` | bootstrap, opções, cron, REST, hook de requisição lenta | sim |
+| `includes/class-sentinel-guard.php` | orçamento por endpoint/IP, ban progressivo, 404 barato | não (roda no carregamento do plugin) |
+| `includes/class-sentinel-hygiene.php` | heartbeat, XML-RPC, limpeza de transients | sim |
 
 A separação é deliberada: **tudo que precisa funcionar durante um incidente não
 depende do WordPress**. As classes de coleta/armazenamento/render usam apenas PHP puro
@@ -40,6 +42,39 @@ run($source)
 
 `run()` tem um `catch (Throwable)` que grava um ciclo `bad` com o motivo — a sonda
 nunca morre sem deixar registro.
+
+## Guardião
+
+A única parte do plugin que **age** em vez de medir, e a única que roda antes da query
+principal. Fluxo por requisição:
+
+```
+boot()  (carregamento do plugin)
+ ├── fora do contexto web? (CLI, cron)          → sai
+ ├── SENTINEL_GUARD_OFF / off.json / option     → sai (kill switch)
+ ├── IP inválido                                → sai (falha aberto)
+ ├── whitelist (loopback, SERVER_ADDR, sonda)   → sai
+ ├── estado do IP (APCu ou arquivo)             → banido? 403 + Retry-After
+ ├── classify()                                 → 404 (scan/enumeração) | deny (XML-RPC) | balde
+ ├── consume(general)                           → 429 se estourou
+ ├── consume(balde do endpoint)                 → 429 se estourou
+ ├── consume_user(login)  [balde global]        → 429 se estourou
+ ├── note_violation() (1/min) → ban progressivo
+ └── save() + (só em negação) log_event()
+```
+
+**Contadores.** Janela deslizante aproximada: guarda a contagem da janela atual e da
+anterior; a estimativa pondera a anterior pelo tempo já decorrido — evita a rajada na
+virada que uma janela fixa permite. O estado é um JSON pequeno por IP (ou entrada APCu),
+apagado após 6 h.
+
+**Por que não `.htaccess` nesta fase.** Escrever `.htaccess` a cada requisição é caro e
+arriscado; o ban de borda por arquivo é a fase P2, entre marcadores, com backup e
+validação — e só faz sentido quando o volume justificar.
+
+**Por que não mu-plugin.** `wp-content/mu-plugins` é mais um lugar para quebrar em
+hospedagem compartilhada (permissão, backup, atualização). O carregamento do plugin já
+acontece antes da query principal, o que basta para o objetivo.
 
 ## Decisões de projeto
 
