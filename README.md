@@ -60,6 +60,8 @@ contexto e pico de memória), o que pega o problema entre duas medições.
 
 ## Guardião — contenção antes do trabalho caro
 
+![Guardião no painel](assets/screenshots/guardiao.png)
+
 Medir mostra o problema; conter evita que ele aconteça. O guardião roda no carregamento
 do plugin (antes da query principal) e decide em microssegundos:
 
